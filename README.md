@@ -130,7 +130,7 @@ This is a vibe coded app made for myself. If you want to use the code to make yo
 
 ## Download
 
-Android: get the APK from the [latest release](https://github.com/HarshaanNiles010/nova_player/releases/latest) and open it on your phone. Each release has one APK per processor type; almost every recent phone needs **arm64-v8a**. There is no iPhone download; see [iPhone](#iphone) to build it yourself.
+Android: get the APK from the [latest release](https://github.com/harshaan-babra/nova_player/releases/latest) and open it on your phone. Each release has one APK per processor type; almost every recent phone needs **arm64-v8a**. There is no iPhone download; see [iPhone](#iphone) to build it yourself.
 
 ## Requirements
 
@@ -140,7 +140,7 @@ Android: get the APK from the [latest release](https://github.com/HarshaanNiles0
 ## Run it
 
 ```sh
-git clone https://github.com/HarshaanNiles010/nova_player.git
+git clone https://github.com/harshaan-babra/nova_player.git
 cd nova_player
 flutter pub get
 flutter run

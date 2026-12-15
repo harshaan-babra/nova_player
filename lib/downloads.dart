@@ -9,7 +9,7 @@ import 'theme.dart';
 
 /// Themes anyone can add to by editing themes/catalog.json in the repo.
 final themeCatalogUrl = Uri.parse(
-  'https://raw.githubusercontent.com/HarshaanNiles010/nova_player/main/themes/catalog.json',
+  'https://raw.githubusercontent.com/harshaan-babra/nova_player/main/themes/catalog.json',
 );
 
 Future<Uint8List> _get(Uri url) async {
@@ -19,7 +19,7 @@ Future<Uint8List> _get(Uri url) async {
     // LRCLIB asks apps to name themselves.
     request.headers.set(
       HttpHeaders.userAgentHeader,
-      'Nova Player (https://github.com/HarshaanNiles010/nova_player)',
+      'Nova Player (https://github.com/harshaan-babra/nova_player)',
     );
     // connectionTimeout only covers connecting; a server that stalls after
     // that would leave a spinner up forever.
@@ -104,7 +104,7 @@ Future<void> downloadFont(String name) async {
 
 /// Fonts from other foundries, listed in fonts/catalog.json in the repo.
 final fontCatalogUrl = Uri.parse(
-  'https://raw.githubusercontent.com/HarshaanNiles010/nova_player/main/fonts/catalog.json',
+  'https://raw.githubusercontent.com/harshaan-babra/nova_player/main/fonts/catalog.json',
 );
 
 /// Sites a catalog font may be downloaded from; anything else is skipped.
