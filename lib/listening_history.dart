@@ -174,9 +174,15 @@ class ListeningHistory {
     return await file.exists() ? file.readAsString() : '';
   }
 
-  /// Replaces the log with [text] from a backup.
-  Future<void> importText(String text) =>
-      _enqueue(() async => (await _logFile()).writeAsString(text, flush: true));
+  /// Replaces the log with [text] from a backup. Unlike other writes, a
+  /// failure reaches the caller, so a restore never claims to have worked.
+  Future<void> importText(String text) {
+    final write = _writes.then((_) async {
+      await (await _logFile()).writeAsString(text, flush: true);
+    });
+    _writes = write.catchError((Object _) {});
+    return write;
+  }
 
   Future<List<PlayRecord>> load() async {
     await _writes;

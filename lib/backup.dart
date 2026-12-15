@@ -52,11 +52,13 @@ String encodeBackup(Map<String, Object> settings, String history) => jsonEncode(
   return (settings: settings, history: json['history'] as String);
 }
 
-/// Replaces all settings and the listening history with [text]'s.
+/// Replaces all settings and the listening history with [text]'s. The
+/// history goes first, and settings are overwritten before old ones are
+/// removed, so a failure part way never leaves the app with no settings.
 Future<void> restoreBackup(String text) async {
   final backup = decodeBackup(text);
+  await ListeningHistory.instance.importText(backup.history);
   final prefs = await SharedPreferences.getInstance();
-  await prefs.clear();
   for (final MapEntry(:key, :value) in backup.settings.entries) {
     switch (value) {
       case final String v:
@@ -71,7 +73,9 @@ Future<void> restoreBackup(String text) async {
         await prefs.setStringList(key, v);
     }
   }
-  await ListeningHistory.instance.importText(backup.history);
+  for (final key in prefs.getKeys().difference(backup.settings.keys.toSet())) {
+    await prefs.remove(key);
+  }
 }
 
 const autoBackupKeep = 5;

@@ -6385,7 +6385,7 @@ class _SettingsPageState extends State<SettingsPage> {
     } on FormatException {
       _notify('That file is not a Nova backup. Nothing was changed.');
     } catch (_) {
-      _notify('The backup could not be read.');
+      _notify('The backup could not be restored. Try again.');
     }
   }
 
