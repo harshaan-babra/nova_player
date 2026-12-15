@@ -28,10 +28,6 @@ object TagWriter {
     )
 
     /**
-     * Edits a copy in the cache and only overwrites the song once that copy is
-     * written and reads back, so a failed edit never damages the original.
-     */
-    /**
      * The Android build of jaudiotagger cannot measure images, and FLAC and
      * Ogg need the size in their picture block, so those blocks are built
      * here; it threw for them before, so their covers were never written.
@@ -95,7 +91,13 @@ object TagWriter {
         }
     }
 
-    /** [set] tags are always written; [fill] ones only where the file has none. */
+    /**
+     * [set] tags are always written; [fill] ones only where the file has none.
+     * Edits a copy in the cache and replaces the song only once that copy
+     * reads back. [byPath] (All files access) renames the copy over the song
+     * at [path] in one step; else the song at [uri] is emptied first, so there
+     * must be room for the copy.
+     */
     fun write(
         context: Context,
         uri: Uri,
@@ -106,13 +108,14 @@ object TagWriter {
         fill: Map<String, String> = emptyMap(),
         clearLyrics: Boolean = false,
         path: String? = null,
+        byPath: Boolean = false,
     ) {
         TagOptionSingleton.getInstance().isAndroid = true
         val extension = fileName.substringAfterLast('.', "").lowercase()
         require(extension.isNotEmpty()) { "Unknown file type" }
         val copy = File(context.cacheDir, "tag-edit.$extension")
         try {
-            context.contentResolver.openInputStream(uri)!!.use { input ->
+            val originalSize = context.contentResolver.openInputStream(uri)!!.use { input ->
                 copy.outputStream().use { input.copyTo(it) }
             }
             val audio = AudioFileIO.read(copy)
@@ -131,7 +134,28 @@ object TagWriter {
             AudioFileIO.read(copy) // throws if the edited copy is unreadable
             // With "All files access" the file is written by its path, which
             // needs no per-file permission from Android.
-            val out = if (path != null) File(path).outputStream() else context.contentResolver.openOutputStream(uri, "wt")!!
+            if (path != null && byPath) {
+                val song = File(path)
+                // Same folder, so the rename cannot fail halfway or cross drives.
+                val temp = File(song.parentFile, ".${song.name}.nova-tmp")
+                try {
+                    temp.outputStream().use { out ->
+                        copy.inputStream().use { it.copyTo(out) }
+                        out.fd.sync() // on disk before it replaces the song
+                    }
+                    check(temp.renameTo(song)) { "Could not replace the file" }
+                } finally {
+                    temp.delete()
+                }
+                return
+            }
+            // Emptying the song frees its size; the edit must fit in that plus what is free.
+            // shortcut: an app killed mid-copy still cuts the song short here; only
+            // All files access (above) avoids that.
+            // 0 means the folder could not be checked; then write as before.
+            val free = path?.let { File(it).parentFile?.usableSpace } ?: 0L
+            if (free > 0 && copy.length() > free + originalSize) error("Not enough free space")
+            val out = context.contentResolver.openOutputStream(uri, "wt")!!
             out.use { stream -> copy.inputStream().use { it.copyTo(stream) } }
         } finally {
             copy.delete()

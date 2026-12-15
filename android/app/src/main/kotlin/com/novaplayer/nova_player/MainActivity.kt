@@ -650,10 +650,9 @@ class MainActivity : AudioServiceActivity() {
                     TagWriter.write(
                         this, Uri.parse(song.uri), song.fileName!!, song.lyrics, song.cover,
                         song.set, song.fill, song.clearLyrics,
-                        path = song.path?.takeIf {
-                            it.isNotEmpty() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
-                                Environment.isExternalStorageManager()
-                        },
+                        path = song.path?.takeIf { it.isNotEmpty() },
+                        byPath = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R &&
+                            Environment.isExternalStorageManager(),
                     )
                     written++
                     song.path?.takeIf { it.isNotEmpty() }?.let(paths::add)
