@@ -17,22 +17,48 @@ class LrcFolder(private val context: Context) {
     /** Covers Dart saved in app storage because no writable folder is set. */
     private val appCovers = File(context.filesDir, "covers")
 
-    /** "Song.jpg" for [fileName] here, else in app storage. */
-    fun savedCover(fileName: String?): ByteArray? {
+    /** "Song.jpg" for the song [fileName] at [path] here, else in app storage. */
+    fun savedCover(fileName: String?, path: String?): ByteArray? {
         if (fileName.isNullOrEmpty()) return null
-        return runCatching { coverFor(fileName) }.getOrNull()
+        return runCatching { coverFor(fileName, path) }.getOrNull()
             ?: File(appCovers, "${fileName.substringBeforeLast('.').replace('/', '_')}.jpg")
                 .takeIf { it.exists() }?.readBytes()
     }
 
-    /** Every saved cover as a URI the notification can load, keyed like [covers]. */
-    fun allCovers(): Map<String, String> =
-        (appCovers.listFiles().orEmpty().filter { it.name.endsWith(".jpg") }
-            .associate { it.name.removeSuffix(".jpg").lowercase() to Uri.fromFile(it).toString() }) +
-            runCatching { covers().mapValues { it.value.toString() } }.getOrDefault(emptyMap())
+    /**
+     * Every saved cover as a URI the notification can load, all keys lower case:
+     * "tree", this folder's path; "byPath", covers here by song path without
+     * extension; "byName" and "app", here and in app storage by song name, for
+     * songs outside this folder. Dart picks one like [find].
+     */
+    fun allCovers(): Map<String, Any?> {
+        val app = appCovers.listFiles().orEmpty().filter { it.name.endsWith(".jpg") }
+            .associate { it.name.removeSuffix(".jpg").lowercase() to Uri.fromFile(it).toString() }
+        val tree = treeUri?.let(DocumentsContract::getTreeDocumentId)?.lowercase()
+        val jpgs = runCatching { cachedIndex().filterKeys { it.endsWith(".jpg") } }.getOrDefault(emptyMap())
+        return mapOf(
+            "tree" to tree?.let(::pathOf),
+            "byPath" to jpgs.entries.associate {
+                "${pathOf(it.key.substringBeforeLast('/'))}/${it.key.substringAfterLast('/').removeSuffix(".jpg")}" to
+                    it.value.toString()
+            },
+            "byName" to byName(jpgs).entries.associate { it.key.removeSuffix(".jpg") to it.value.toString() },
+            "app" to app,
+        )
+    }
 
     private val prefs = context.getSharedPreferences("nova_lyrics", Context.MODE_PRIVATE)
+    /** Files here by "<folder document id>/<key>", lower case, in walk order. */
     private var index: Map<String, Uri>? = null
+
+    /** [index] by key alone, first found wins; for songs outside this folder. */
+    private var names: Map<String, Uri>? = null
+
+    /** Call holding the lock. */
+    private fun setIndex(found: Map<String, Uri>?) {
+        index = found
+        names = null
+    }
 
     private val treeUri: Uri?
         get() = prefs.getString(KEY, null)?.let(Uri::parse)
@@ -57,7 +83,7 @@ class LrcFolder(private val context: Context) {
         treeUri?.takeIf { it != uri }?.let(::release)
         prefs.edit().putString(KEY, uri.toString()).apply()
         synchronized(this) {
-            index = null
+            setIndex(null)
             indexFile.delete()
         }
     }
@@ -66,24 +92,43 @@ class LrcFolder(private val context: Context) {
         treeUri?.let(::release)
         prefs.edit().remove(KEY).apply()
         synchronized(this) {
-            index = null
+            setIndex(null)
             indexFile.delete()
         }
     }
 
-    /** Lyrics for a song file; [suffix] ".en" finds its saved English translation. */
-    fun lyricsFor(fileName: String, suffix: String = ""): String? {
+    /**
+     * The file [key] belongs to for the song at [path]: a song inside this folder
+     * only gets the one next to it, so another album's "01.jpg" never counts as
+     * its own; a song elsewhere gets the first of that name.
+     */
+    private fun find(index: Map<String, Uri>, path: String?, key: String): Uri? {
+        val tree = treeUri?.let(DocumentsContract::getTreeDocumentId)?.lowercase() ?: return null
+        val dir = path?.let(::folderOf)?.lowercase()
+        if (dir != null && inside(dir, tree)) return index["$dir/$key"]
+        val byName = synchronized(this) {
+            if (this.index === index) names ?: byName(index).also { names = it } else null
+        } ?: byName(index)
+        return byName[key]
+    }
+
+    private fun byName(index: Map<String, Uri>): Map<String, Uri> = LinkedHashMap<String, Uri>().also {
+        for ((full, uri) in index) it.putIfAbsent(full.substringAfterLast('/'), uri)
+    }
+
+    /** Lyrics for a song file at [path]; [suffix] ".en" finds its saved English translation. */
+    fun lyricsFor(fileName: String, path: String?, suffix: String = ""): String? {
         val base = fileName.substringBeforeLast('.').lowercase() + suffix
         if (base.isEmpty()) return null
-        val uri = indexOrBuild()[base] ?: return null
+        val uri = find(indexOrBuild(), path, base) ?: return null
         return context.contentResolver.openInputStream(uri)?.use {
             it.readBytes().toString(Charsets.UTF_8).removePrefix("﻿")
         }
     }
 
     /** A saved cover ("Song.jpg" for "Song.flac"), using the index only if it is already built. */
-    fun coverFor(fileName: String): ByteArray? {
-        val uri = cachedIndex()[fileName.substringBeforeLast('.').lowercase() + ".jpg"] ?: return null
+    fun coverFor(fileName: String, path: String?): ByteArray? {
+        val uri = find(cachedIndex(), path, fileName.substringBeforeLast('.').lowercase() + ".jpg") ?: return null
         return context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
     }
 
@@ -98,26 +143,20 @@ class LrcFolder(private val context: Context) {
         }.getOrNull()
     }
 
-    /** Every cover in this folder, by lower-case song name without extension. */
-    fun covers(): Map<String, Uri> = cachedIndex()
-        .filterKeys { it.endsWith(".jpg") }
-        .mapKeys { it.key.removeSuffix(".jpg") }
-
-    /** Deletes the file saved as [name] (e.g. "Song.jpg"); false when there is none. */
-    fun delete(name: String): Boolean {
-        val key = keyOf(name)
-        val uri = cachedIndex()[key] ?: return false
+    /** Deletes the file saved as [name] (e.g. "Song.jpg") for the song at [path]; false when there is none. */
+    fun delete(name: String, path: String?): Boolean {
+        val uri = find(cachedIndex(), path, keyOf(name)) ?: return false
         if (!DocumentsContract.deleteDocument(context.contentResolver, uri)) return false
         synchronized(this) {
-            val updated = (index ?: emptyMap()) - key
-            index = updated
+            val updated = (index ?: emptyMap()).filterValues { it != uri }
+            setIndex(updated)
             saveIndex(updated)
         }
         return true
     }
 
     private fun cachedIndex(): Map<String, Uri> =
-        synchronized(this) { index ?: loadSaved()?.also { index = it } } ?: emptyMap()
+        synchronized(this) { index ?: loadSaved()?.also(::setIndex) } ?: emptyMap()
 
     /** Saved index, so lookups don't walk the folder (tens of seconds) each app run. */
     private val indexFile = File(context.filesDir, "lrc_index.tsv")
@@ -126,7 +165,7 @@ class LrcFolder(private val context: Context) {
     fun indexOrBuild(): Map<String, Uri> {
         synchronized(this) {
             index?.let { return it }
-            loadSaved()?.let { index = it; return it }
+            loadSaved()?.let { setIndex(it); return it }
         }
         return rebuild()
     }
@@ -137,7 +176,7 @@ class LrcFolder(private val context: Context) {
         val found = scan(tree)
         synchronized(this) {
             if (treeUri != tree) return found // folder changed mid-scan; drop the result
-            index = found
+            setIndex(found)
             saveIndex(found)
         }
         return found
@@ -149,17 +188,19 @@ class LrcFolder(private val context: Context) {
 
     /**
      * Writes [bytes] as [name] (e.g. "Song.lrc") into the song's own folder when that is
-     * inside this folder, else into this folder; replaces a file of that name it already
-     * indexed. False when no folder is set or it is read only.
+     * inside this folder, else into this folder; replaces a file of that name already
+     * in that same folder, never one next to another song. False when no folder is set
+     * or it is read only.
      */
     fun save(songPath: String?, name: String, bytes: ByteArray): Boolean {
         val tree = treeUri ?: return false
         if (!writable()) return false
         val key = keyOf(name)
         val treeDoc = DocumentsContract.getTreeDocumentId(tree)
-        val songDir = songPath?.let(::documentIdOf)?.substringBeforeLast('/')
-        val dir = songDir?.takeIf { it == treeDoc || it.startsWith("$treeDoc/") } ?: treeDoc
-        val uri = indexOrBuild()[key] ?: DocumentsContract.createDocument(
+        val songDir = songPath?.let(::folderOf)
+        val dir = songDir?.takeIf { inside(it.lowercase(), treeDoc.lowercase()) } ?: treeDoc
+        val full = "${dir.lowercase()}/$key"
+        val uri = indexOrBuild()[full] ?: DocumentsContract.createDocument(
             context.contentResolver,
             DocumentsContract.buildDocumentUriUsingTree(tree, dir),
             "application/octet-stream", // keeps the name as given
@@ -168,8 +209,8 @@ class LrcFolder(private val context: Context) {
         context.contentResolver.openOutputStream(uri, "wt")?.use { it.write(bytes) }
             ?: return false
         synchronized(this) {
-            val updated = (index ?: emptyMap()) + (key to uri)
-            index = updated
+            val updated = (index ?: emptyMap()) + (full to uri)
+            setIndex(updated)
             saveIndex(updated)
         }
         return true
@@ -187,16 +228,23 @@ class LrcFolder(private val context: Context) {
         }
     }
 
+    /** Folder document id of the file at [path]: "primary:Music" for /storage/emulated/0/Music/Song.flac. */
+    private fun folderOf(path: String): String? = documentIdOf(path)?.let { id ->
+        if ('/' in id) id.substringBeforeLast('/') else id.substringBefore(':') + ":"
+    }
+
     private fun loadSaved(): Map<String, Uri>? {
         if (treeUri == null || !indexFile.exists()) return null
-        return indexFile.readLines().mapNotNull { line ->
+        val saved = indexFile.readLines().mapNotNull { line ->
             val tab = line.indexOf('\t')
             if (tab < 0) null else line.substring(0, tab) to Uri.parse(line.substring(tab + 1))
         }.toMap()
+        // Saved before keys held the folder: walk again rather than mix two songs' files.
+        return saved.takeIf { it.keys.all { key -> '/' in key } }
     }
 
     private fun scan(tree: Uri): Map<String, Uri> {
-        val found = HashMap<String, Uri>()
+        val found = LinkedHashMap<String, Uri>()
         val columns = arrayOf(
             Document.COLUMN_DOCUMENT_ID,
             Document.COLUMN_DISPLAY_NAME,
@@ -205,7 +253,8 @@ class LrcFolder(private val context: Context) {
         try {
             val pending = ArrayDeque(listOf(DocumentsContract.getTreeDocumentId(tree)))
             while (pending.isNotEmpty()) {
-                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, pending.removeFirst())
+                val dir = pending.removeFirst()
+                val children = DocumentsContract.buildChildDocumentsUriUsingTree(tree, dir)
                 context.contentResolver.query(children, columns, null, null, null)?.use { cursor ->
                     while (cursor.moveToNext()) {
                         val id = cursor.getString(0)
@@ -217,7 +266,7 @@ class LrcFolder(private val context: Context) {
                             name.endsWith(".cue", ignoreCase = true)
                         ) {
                             found.putIfAbsent(
-                                keyOf(name),
+                                "${dir.lowercase()}/${keyOf(name)}",
                                 DocumentsContract.buildDocumentUriUsingTree(tree, id),
                             )
                         }
@@ -238,10 +287,22 @@ class LrcFolder(private val context: Context) {
             }
     }
 
-    private companion object {
+    internal companion object {
         const val KEY = "tree_uri"
 
         /** "song" for "Song.lrc", "song.en" for "Song.en.lrc", "song.jpg" for a cover. */
+        /** Whether folder [dir] is [tree] or inside it; both document ids, lower case. */
+        fun inside(dir: String, tree: String): Boolean =
+            dir == tree || dir.startsWith(if (tree.endsWith(':')) tree else "$tree/")
+
+        /** "/storage/emulated/0/Music" for "primary:Music", the reverse of [documentIdOf]. */
+        fun pathOf(documentId: String): String {
+            val volume = documentId.substringBefore(':')
+            val rest = documentId.substringAfter(':')
+            val root = if (volume == "primary") "/storage/emulated/0" else "/storage/$volume"
+            return if (rest.isEmpty()) root else "$root/$rest"
+        }
+
         fun keyOf(name: String): String =
             if (name.endsWith(".lrc", ignoreCase = true)) name.dropLast(4).lowercase() else name.lowercase()
     }

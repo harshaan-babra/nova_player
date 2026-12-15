@@ -125,20 +125,34 @@ class MusicLibrary {
   /// Bumped when a cover is saved or removed, so artwork on screen reloads.
   static final artworkChanged = ValueNotifier(0);
 
-  /// Saved covers by lower-case song name, as content:// or file:// URIs.
-  static var _covers = const <String, String>{};
+  /// Saved covers, as content:// or file:// URIs; see LrcFolder.allCovers.
+  static var _covers = const <String, Object?>{};
 
-  /// [song]'s saved cover, for the notification; null when it has none.
+  /// [song]'s saved cover, for the notification; null when it has none. A
+  /// song inside the lyrics folder only takes the cover next to it, so
+  /// another album's "01.jpg" is never its own.
   static Uri? coverUri(Song song) {
-    final uri = _covers[_base(song).toLowerCase()];
-    return uri == null ? null : Uri.parse(uri);
+    Map<Object?, Object?> map(String key) =>
+        _covers[key] as Map<Object?, Object?>? ?? const {};
+    final name = _base(song).toLowerCase();
+    final path = song.path.toLowerCase();
+    final tree = _covers['tree'] as String?;
+    final inTree = tree != null && path.startsWith('$tree/');
+    final uri =
+        (inTree
+            ? map('byPath')[path.contains('.')
+                  ? path.substring(0, path.lastIndexOf('.'))
+                  : path]
+            : map('byName')[name]) ??
+        map('app')[name];
+    return uri == null ? null : Uri.parse(uri as String);
   }
 
   static bool hasCover(Song song) => coverUri(song) != null;
 
   Future<void> _loadCovers() async {
     final found = await _channel
-        .invokeMapMethod<String, String>('getCovers')
+        .invokeMapMethod<String, Object?>('getCovers')
         .catchError((Object _) => null);
     _covers = found ?? const {};
   }
@@ -309,6 +323,7 @@ class MusicLibrary {
           .invokeMethod<String>('getLyrics', {
             'uri': song.uri.toString(),
             'fileName': _lyricsFileName(song),
+            'path': song.path,
           })
           .catchError((Object _) => null);
       if (found != null && found.trim() == saved) inFiles.add(song);
@@ -446,6 +461,7 @@ class MusicLibrary {
       .invokeMethod<String>('getLyrics', {
         'uri': song.uri.toString(),
         'fileName': _lyricsFileName(song),
+        'path': song.path,
       })
       .catchError((Object _) => null)
       .then((found) async {
@@ -469,6 +485,7 @@ class MusicLibrary {
       await _channel
           .invokeMethod<String>('getStoredTranslation', {
             'fileName': _lyricsFileName(song),
+            'path': song.path,
           })
           .catchError((Object _) => null) ??
       await _readAppLyrics('${_lyricsBase(song)}.en.lrc');
@@ -561,7 +578,7 @@ class MusicLibrary {
   Future<void> removeCover(Song song) async {
     final name = '${_base(song)}.jpg';
     await _channel
-        .invokeMethod<bool>('deleteCover', {'name': name})
+        .invokeMethod<bool>('deleteCover', {'name': name, 'path': song.path})
         .catchError((Object _) => false);
     final file = File(
       '${await _channel.invokeMethod<String>('getFilesDir')}/covers/$name',
@@ -589,6 +606,7 @@ class MusicLibrary {
         .invokeMethod<Uint8List>('getArtwork', {
           'uri': song.uri.toString(),
           'fileName': song.fileName,
+          'path': song.path,
           'size': size,
         })
         .catchError((Object _) => null);

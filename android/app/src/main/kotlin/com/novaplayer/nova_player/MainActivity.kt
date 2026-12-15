@@ -111,6 +111,7 @@ class MainActivity : AudioServiceActivity() {
                 "getLyrics" -> loadLyrics(
                     call.argument<String>("uri"),
                     call.argument<String>("fileName"),
+                    call.argument<String>("path"),
                     result
                 )
                 "getTags" -> {
@@ -221,8 +222,9 @@ class MainActivity : AudioServiceActivity() {
                 )
                 "getStoredTranslation" -> {
                     val fileName = call.argument<String>("fileName")
+                    val path = call.argument<String>("path")
                     lyricsExecutor.execute {
-                        val text = runCatching { fileName?.let { lrcFolder.lyricsFor(it, ".en") } }.getOrNull()
+                        val text = runCatching { fileName?.let { lrcFolder.lyricsFor(it, path, ".en") } }.getOrNull()
                         runOnUiThread { result.success(text) }
                     }
                 }
@@ -241,8 +243,9 @@ class MainActivity : AudioServiceActivity() {
                 }
                 "deleteCover" -> {
                     val name = call.argument<String>("name") ?: ""
+                    val path = call.argument<String>("path")
                     lyricsExecutor.execute {
-                        val deleted = runCatching { lrcFolder.delete(name) }.getOrDefault(false)
+                        val deleted = runCatching { lrcFolder.delete(name, path) }.getOrDefault(false)
                         runOnUiThread { result.success(deleted) }
                     }
                 }
@@ -347,6 +350,7 @@ class MainActivity : AudioServiceActivity() {
                         call.argument<String>("artist") ?: "",
                         call.argument<String>("uri") ?: "",
                         call.argument<String>("fileName"),
+                        call.argument<String>("path"),
                         call.argument<Boolean>("playing") ?: false
                     )
                     result.success(null)
@@ -412,6 +416,7 @@ class MainActivity : AudioServiceActivity() {
                 "getArtwork" -> loadArtwork(
                     call.argument<String>("uri"),
                     call.argument<String>("fileName"),
+                    call.argument<String>("path"),
                     call.argument<Int>("size"),
                     result
                 )
@@ -420,14 +425,14 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
-    private fun loadArtwork(uriText: String?, fileName: String?, size: Int?, result: MethodChannel.Result) {
+    private fun loadArtwork(uriText: String?, fileName: String?, path: String?, size: Int?, result: MethodChannel.Result) {
         if (uriText.isNullOrBlank()) {
             result.error("INVALID_URI", "A song URI is required", null)
             return
         }
         artworkExecutor.execute {
             // A saved cover wins over the embedded one, which may be missing or wrong.
-            lrcFolder.savedCover(fileName)?.let { cover ->
+            lrcFolder.savedCover(fileName, path)?.let { cover ->
                 val bytes = if (size == null) cover else thumbnail(cover, size)
                 if (bytes != null) {
                     runOnUiThread { result.success(bytes) }
@@ -585,7 +590,7 @@ class MainActivity : AudioServiceActivity() {
     }
 
     /** One song's planned write: what goes in, read from its map from Dart. */
-    private class TagWrite(song: Map<String, Any?>, cover: (String) -> ByteArray?) {
+    private class TagWrite(song: Map<String, Any?>, cover: (String, String?) -> ByteArray?) {
         val uri = song["uri"] as String?
         val fileName = song["fileName"] as String?
         val path = song["path"] as String?
@@ -595,7 +600,7 @@ class MainActivity : AudioServiceActivity() {
         val set = song["set"] as Map<String, String>? ?: emptyMap()
         @Suppress("UNCHECKED_CAST")
         val fill = song["fill"] as Map<String, String>? ?: emptyMap()
-        val cover = fileName?.let(cover)
+        val cover = fileName?.let { cover(it, path) }
         val hasAnything = uri != null && fileName != null &&
             (!lyrics.isNullOrBlank() || cover != null || set.isNotEmpty() || fill.isNotEmpty() || clearLyrics)
     }
@@ -764,7 +769,7 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
-    private fun loadLyrics(uriText: String?, fileName: String?, result: MethodChannel.Result) {
+    private fun loadLyrics(uriText: String?, fileName: String?, path: String?, result: MethodChannel.Result) {
         if (uriText.isNullOrBlank()) {
             result.error("INVALID_URI", "A song URI is required", null)
             return
@@ -776,7 +781,7 @@ class MainActivity : AudioServiceActivity() {
                 null
             }
             val lrc = try {
-                fileName?.let(lrcFolder::lyricsFor)
+                fileName?.let { lrcFolder.lyricsFor(it, path) }
             } catch (_: Exception) {
                 null
             }

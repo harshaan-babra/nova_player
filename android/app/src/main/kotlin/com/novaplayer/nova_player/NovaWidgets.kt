@@ -47,7 +47,7 @@ object NovaWidgets {
 
     fun update(
         context: Context, id: String, title: String, artist: String, uri: String, fileName: String?,
-        playing: Boolean
+        path: String?, playing: Boolean
     ) = worker.execute {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val previousId = prefs.getString("id", null)
@@ -71,7 +71,7 @@ object NovaWidgets {
             }
             editor.putString("id", id).putString("title", title).putString("artist", artist)
                 .putString("recent", updated.toString())
-            saveArtwork(context, uri, fileName)
+            saveArtwork(context, uri, fileName, path)
         }
         editor.apply()
         render(context)
@@ -79,9 +79,9 @@ object NovaWidgets {
 
     private fun artFile(context: Context) = File(context.filesDir, "widget_art.jpg")
 
-    private fun saveArtwork(context: Context, uri: String, fileName: String?) {
+    private fun saveArtwork(context: Context, uri: String, fileName: String?, path: String?) {
         val bitmap = try {
-            val cover = LrcFolder(context).savedCover(fileName)
+            val cover = LrcFolder(context).savedCover(fileName, path)
             if (cover != null) {
                 BitmapFactory.decodeByteArray(cover, 0, cover.size)
             } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

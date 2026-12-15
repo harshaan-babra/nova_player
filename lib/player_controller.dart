@@ -756,6 +756,7 @@ class PlayerController extends ChangeNotifier {
           'artist': song.artist,
           'uri': song.uri.toString(),
           'fileName': song.fileName,
+          'path': song.path,
           'playing': player.playing,
         })
         .catchError((Object _) {});
