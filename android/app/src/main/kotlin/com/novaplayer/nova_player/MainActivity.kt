@@ -53,6 +53,8 @@ class MainActivity : AudioServiceActivity() {
 
     // Library scans read many files; keep them off the UI thread and in order.
     private val libraryExecutor = Executors.newSingleThreadExecutor()
+    // Writing tags into files can take minutes; the library must still load meanwhile.
+    private val writeExecutor = Executors.newSingleThreadExecutor()
     // Newest request first: after a fast scroll the tiles on screen asked last,
     // so they must not wait behind thousands of requests for tiles already gone.
     private val artworkExecutor = newestFirstExecutor(2)
@@ -559,14 +561,15 @@ class MainActivity : AudioServiceActivity() {
         }
         // Own thread, alongside the media scan: new .lrc and .cue files show after a rescan.
         val walk = Thread { lrcFolder.rebuild() }.apply { start() }
-        libraryExecutor.execute {
+        // Its own thread: the wait can last minutes and must not hold up the library.
+        Thread {
             val done = CountDownLatch(roots.size)
             MediaScannerConnection.scanFile(this, roots.toTypedArray(), null) { _, _ -> done.countDown() }
             // shortcut: give up waiting after 3 minutes; the scan keeps going in the background.
             done.await(3, TimeUnit.MINUTES)
             walk.join(TimeUnit.MINUTES.toMillis(3))
             runOnUiThread { result.success(null) }
-        }
+        }.start()
     }
 
     // Android shows its own "Allow Nova Player to move to trash" (or restore)
@@ -615,7 +618,7 @@ class MainActivity : AudioServiceActivity() {
             result.error("UNSUPPORTED", "Writing into files needs Android 11 or newer.", null)
             return
         }
-        libraryExecutor.execute {
+        writeExecutor.execute {
             val planned = songs.map { TagWrite(it, lrcFolder::savedCover) }.filter { it.hasAnything }
             val todo = planned.filter {
                 TagWriter.wouldChange(it.path, it.lyrics, it.clearLyrics, it.cover, it.set, it.fill)
@@ -643,7 +646,7 @@ class MainActivity : AudioServiceActivity() {
      * the first error, if any; reports each file done as "writeProgress".
      */
     private fun runTagWrites(todo: List<TagWrite>, unchanged: Int, result: MethodChannel.Result) {
-        libraryExecutor.execute {
+        writeExecutor.execute {
             var written = 0
             var error: String? = null
             val paths = mutableListOf<String>()
