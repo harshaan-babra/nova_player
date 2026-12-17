@@ -9,6 +9,10 @@ import 'song.dart';
 const maxQueues = 20;
 const _key = 'queues';
 
+// The active queue's place, apart from the song lists, which are only
+// rewritten when they change.
+const _placeKey = 'queuePlace';
+
 /// One queue: its songs in play order, the playing one and where in it.
 class NamedQueue {
   NamedQueue(this.name, this.ids, {this.index = 0, this.positionMs = 0});
@@ -47,7 +51,8 @@ class QueueSet extends ChangeNotifier {
   NamedQueue get current => queues[active];
 
   Future<void> load() async {
-    final raw = (await SharedPreferences.getInstance()).getString(_key);
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(_key);
     if (raw == null) return;
     try {
       final json = jsonDecode(raw) as Map<String, dynamic>;
@@ -58,6 +63,14 @@ class QueueSet extends ChangeNotifier {
       if (loaded.isEmpty) return;
       queues = loaded;
       active = (json['active'] as int? ?? 0).clamp(0, loaded.length - 1);
+      if (prefs.getString(_placeKey) case final place?) {
+        final [int queue, int index, int ms] = jsonDecode(place) as List;
+        if (queue == active) {
+          current
+            ..index = index
+            ..positionMs = ms;
+        }
+      }
       notifyListeners();
     } catch (_) {
       // A damaged entry: start with one empty queue rather than fail.
@@ -69,17 +82,27 @@ class QueueSet extends ChangeNotifier {
       _key,
       jsonEncode({'active': active, 'queues': queues}),
     );
+    await _savePlace();
+  }
+
+  Future<void> _savePlace() async {
+    await (await SharedPreferences.getInstance()).setString(
+      _placeKey,
+      jsonEncode([active, current.index, current.positionMs]),
+    );
   }
 
   /// Copies what the player is playing into the active queue and saves.
   Future<void> saveActive(PlayerController player) async {
     final snapshot = player.snapshot();
     if (snapshot == null) return;
+    final ids = [for (final song in snapshot.songs) song.id];
+    final changed = !listEquals(ids, current.ids);
     current
-      ..ids = [for (final song in snapshot.songs) song.id]
+      ..ids = ids
       ..index = snapshot.index
       ..positionMs = snapshot.position.inMilliseconds;
-    await _save();
+    await (changed ? _save() : _savePlace());
   }
 
   /// [queue]'s songs still in [library], and where to start among them.

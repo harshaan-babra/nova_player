@@ -355,13 +355,17 @@ class _MusicHomePageState extends State<MusicHomePage>
       _savedQueueList = key;
       QueueSet.instance.saveActive(_player);
     }
-    if (state == _savedState) return;
+    // A pause reports where it stopped only after the pause itself.
+    final pausedAt = _player.player.playing ? null : _player.player.position;
+    if (state == _savedState && pausedAt == _savedPausedAt) return;
     _savedState = state;
+    _savedPausedAt = pausedAt;
     _settings.saveShuffle(_player.shuffleEnabled);
     _savePosition();
   }
 
   String? _savedQueueList;
+  Duration? _savedPausedAt;
 
   void _savePosition() {
     QueueSet.instance.saveActive(_player);

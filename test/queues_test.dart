@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:nova_player/queues.dart';
@@ -53,4 +55,30 @@ void main() {
       expect(set.active, 0);
     },
   );
+
+  test('the saved place wins for the active queue only', () async {
+    final lists = jsonEncode({
+      'active': 1,
+      'queues': [
+        NamedQueue('Q1', ['1', '2'], index: 0, positionMs: 1000),
+        NamedQueue('Q2', ['3', '4'], index: 0, positionMs: 1000),
+      ],
+    });
+    SharedPreferences.setMockInitialValues({
+      'queues': lists,
+      'queuePlace': '[1,1,9000]',
+    });
+    final set = QueueSet.instance;
+    await set.load();
+    expect((set.current.index, set.current.positionMs), (1, 9000));
+    expect(set.queues[0].positionMs, 1000);
+
+    // A place left from another queue is ignored.
+    SharedPreferences.setMockInitialValues({
+      'queues': lists,
+      'queuePlace': '[0,1,9000]',
+    });
+    await set.load();
+    expect((set.current.index, set.current.positionMs), (0, 1000));
+  });
 }
