@@ -10,7 +10,10 @@ Future<void> main() async {
   await JustAudioBackground.init(
     androidNotificationChannelId: 'com.novaplayer.nova_player.playback',
     androidNotificationChannelName: 'Nova Player playback',
-    androidNotificationOngoing: true,
+    // Stay foreground while paused: Android refuses to restart the service
+    // when a background resume (headphones reconnecting) plays again, and
+    // then freezes Nova mid-song until it is opened.
+    androidStopForegroundOnPause: false,
   );
   runApp(const NovaApp());
 }
