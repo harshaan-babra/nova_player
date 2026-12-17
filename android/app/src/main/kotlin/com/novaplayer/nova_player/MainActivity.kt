@@ -49,6 +49,8 @@ class MainActivity : AudioServiceActivity() {
     private var pendingTrashResult: MethodChannel.Result? = null
     // Songs waiting for the user's OK to change their files.
     private var pendingTagWrite: Triple<List<TagWrite>, Int, MethodChannel.Result>? = null
+    // Set by Stop; the write loop checks it before each file.
+    @Volatile private var stopTagWrites = false
     private var pendingCaptureResult: MethodChannel.Result? = null
 
     // Library scans read many files; keep them off the UI thread and in order.
@@ -282,6 +284,10 @@ class MainActivity : AudioServiceActivity() {
                     result.success(null)
                 }
                 "rescanStorage" -> rescanStorage(result)
+                "stopWriting" -> {
+                    stopTagWrites = true
+                    result.success(null)
+                }
                 "writeIntoFiles" -> writeIntoFiles(
                     call.argument<List<Map<String, Any?>>>("songs") ?: emptyList(),
                     result
@@ -618,6 +624,7 @@ class MainActivity : AudioServiceActivity() {
             result.error("UNSUPPORTED", "Writing into files needs Android 11 or newer.", null)
             return
         }
+        stopTagWrites = false
         writeExecutor.execute {
             val planned = songs.map { TagWrite(it, lrcFolder::savedCover) }.filter { it.hasAnything }
             val todo = planned.filter {
@@ -651,6 +658,7 @@ class MainActivity : AudioServiceActivity() {
             var error: String? = null
             val paths = mutableListOf<String>()
             for ((index, song) in todo.withIndex()) {
+                if (stopTagWrites) break
                 runOnUiThread {
                     musicChannel?.invokeMethod("writeProgress", mapOf("done" to index, "total" to todo.size))
                 }

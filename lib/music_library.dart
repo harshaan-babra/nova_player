@@ -225,6 +225,9 @@ class MusicLibrary {
       _channel.invokeMethod<void>('removeMusicFolder', {'uri': uri});
 
   /// Has Android re-index all storage; call [loadSongs] afterwards.
+  /// Ends [writeIntoFiles] after the file it is writing.
+  Future<void> stopWriting() => _channel.invokeMethod<void>('stopWriting');
+
   Future<void> rescanStorage() => _channel.invokeMethod<void>('rescanStorage');
 
   /// Moves the files of [songs] to the phone's trash after it asks the

@@ -306,7 +306,10 @@ class BulkDownload extends ChangeNotifier {
     }
   }
 
-  void stop() => _stop = true;
+  void stop() {
+    _stop = true;
+    if (writing) unawaited(MusicLibrary().stopWriting());
+  }
 
   /// Picks the songs of the last run with something to write: a saved
   /// cover, lyrics downloaded now, in-app tag edits, another spelling of
@@ -339,7 +342,8 @@ class BulkDownload extends ChangeNotifier {
   /// asks first, once for every 500 files.
   Future<void> writeFiles() => _writing(() async {
     final done = await _writeChunks(_pendingSongs, tags: _pendingTags);
-    if (!done.declined) {
+    // Kept after Stop for another go; files already written count as unchanged.
+    if (!done.declined && !_stop) {
       _pendingSongs = const [];
       _pendingTags = const {};
     }
@@ -367,13 +371,14 @@ class BulkDownload extends ChangeNotifier {
   String _wrote(
     ({int written, int unchanged, String? error, bool declined}) done,
   ) =>
-      'Wrote into ${done.written} ${done.written == 1 ? 'file' : 'files'}'
+      '${_stop ? 'Stopped. ' : ''}Wrote into ${done.written} ${done.written == 1 ? 'file' : 'files'}'
       '${done.unchanged > 0 ? ', ${done.unchanged} already up to date' : ''}'
       '${done.error == null ? '' : '. Some could not be written: ${done.error}'}';
 
   Future<void> _writing(Future<String> Function() work) async {
     if (writing || running) return;
     writing = true;
+    _stop = false;
     writeMessage = null;
     notifyListeners();
     var changed = false;
@@ -401,7 +406,7 @@ class BulkDownload extends ChangeNotifier {
     var written = 0;
     var unchanged = 0;
     String? error;
-    for (var i = 0; i < songs.length; i += 500) {
+    for (var i = 0; i < songs.length && !_stop; i += 500) {
       final answer = await MusicLibrary().writeIntoFiles(
         songs.sublist(i, i + 500 > songs.length ? songs.length : i + 500),
         tags: tags,
@@ -880,14 +885,12 @@ class _BulkDownloadPageState extends State<BulkDownloadPage>
                       Text(reason),
                     ],
                     const SizedBox(height: 12),
-                    if (bulk.running)
+                    if (bulk.running || bulk.writing)
                       OutlinedButton.icon(
                         onPressed: bulk.stop,
                         icon: const Icon(Icons.stop_rounded),
                         label: const Text('Stop'),
                       )
-                    else if (bulk.writing)
-                      const SizedBox.shrink()
                     else if (QualityScan.instance.running)
                       Text(
                         'Waiting for the quality scan to finish.',
