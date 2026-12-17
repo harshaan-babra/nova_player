@@ -197,8 +197,7 @@ class LrcFolder(private val context: Context) {
         if (!writable()) return false
         val key = keyOf(name)
         val treeDoc = DocumentsContract.getTreeDocumentId(tree)
-        val songDir = songPath?.let(::folderOf)
-        val dir = songDir?.takeIf { inside(it.lowercase(), treeDoc.lowercase()) } ?: treeDoc
+        val dir = saveDir(songPath, treeDoc)
         val full = "${dir.lowercase()}/$key"
         val uri = indexOrBuild()[full] ?: DocumentsContract.createDocument(
             context.contentResolver,
@@ -214,23 +213,6 @@ class LrcFolder(private val context: Context) {
             saveIndex(updated)
         }
         return true
-    }
-
-    /** "primary:Music/Song.flac" for /storage/emulated/0/Music/Song.flac, as document ids go. */
-    private fun documentIdOf(path: String): String? {
-        val primary = "/storage/emulated/0/"
-        return when {
-            path.startsWith(primary) -> "primary:" + path.removePrefix(primary)
-            path.startsWith("/storage/") -> path.removePrefix("/storage/").let {
-                "${it.substringBefore('/')}:${it.substringAfter('/')}"
-            }
-            else -> null
-        }
-    }
-
-    /** Folder document id of the file at [path]: "primary:Music" for /storage/emulated/0/Music/Song.flac. */
-    private fun folderOf(path: String): String? = documentIdOf(path)?.let { id ->
-        if ('/' in id) id.substringBeforeLast('/') else id.substringBefore(':') + ":"
     }
 
     private fun loadSaved(): Map<String, Uri>? {
@@ -290,7 +272,6 @@ class LrcFolder(private val context: Context) {
     internal companion object {
         const val KEY = "tree_uri"
 
-        /** "song" for "Song.lrc", "song.en" for "Song.en.lrc", "song.jpg" for a cover. */
         /** Whether folder [dir] is [tree] or inside it; both document ids, lower case. */
         fun inside(dir: String, tree: String): Boolean =
             dir == tree || dir.startsWith(if (tree.endsWith(':')) tree else "$tree/")
@@ -303,7 +284,29 @@ class LrcFolder(private val context: Context) {
             return if (rest.isEmpty()) root else "$root/$rest"
         }
 
+        /** "song" for "Song.lrc", "song.en" for "Song.en.lrc", "song.jpg" for a cover. */
         fun keyOf(name: String): String =
             if (name.endsWith(".lrc", ignoreCase = true)) name.dropLast(4).lowercase() else name.lowercase()
+
+        /** Folder a song's file is saved in: next to the song inside [treeDoc], else at its top. */
+        fun saveDir(songPath: String?, treeDoc: String): String =
+            songPath?.let(::folderOf)?.takeIf { inside(it.lowercase(), treeDoc.lowercase()) } ?: treeDoc
+
+        /** "primary:Music/Song.flac" for /storage/emulated/0/Music/Song.flac, as document ids go. */
+        fun documentIdOf(path: String): String? {
+            val primary = "/storage/emulated/0/"
+            return when {
+                path.startsWith(primary) -> "primary:" + path.removePrefix(primary)
+                path.startsWith("/storage/") -> path.removePrefix("/storage/").let {
+                    "${it.substringBefore('/')}:${it.substringAfter('/')}"
+                }
+                else -> null
+            }
+        }
+
+        /** Folder document id of the file at [path]: "primary:Music" for /storage/emulated/0/Music/Song.flac. */
+        fun folderOf(path: String): String? = documentIdOf(path)?.let { id ->
+            if ('/' in id) id.substringBeforeLast('/') else id.substringBefore(':') + ":"
+        }
     }
 }
